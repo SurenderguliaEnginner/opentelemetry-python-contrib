@@ -60,6 +60,12 @@ for example:
 
 from __future__ import annotations
 
+from opentelemetry.instrumentation._semconv import (
+    _OpenTelemetrySemanticConventionStability,
+    _OpenTelemetryStabilitySignalType,
+    _set_http_target,
+)
+
 import logging
 import os
 import time
@@ -69,6 +75,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
+from opentelemetry.util import http
 from wrapt import wrap_function_wrapper
 
 from opentelemetry import context as context_api
@@ -253,11 +260,24 @@ def _get_api_gateway_v1_proxy_attributes(
     if "resource" in lambda_event:
         attributes[HTTP_ROUTE] = lambda_event["resource"]
 
+        query_string = None
         if query_parameters := lambda_event.get("queryStringParameters"):
             query_string = redact_query_string(urlencode(query_parameters))
-            attributes[HTTP_TARGET] = f"{lambda_event['resource']}?{query_string}"
-        else:
-            attributes[HTTP_TARGET] = lambda_event["resource"]
+
+        target = (
+            f"{lambda_event['resource']}?{query_string}"
+            if query_string
+            else lambda_event["resource"]
+        )
+        _set_http_target(
+            attributes,
+            target=target,
+            path=lambda_event["resource"],
+            query=query_string,
+            sem_conv_opt_in_mode=_OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+                _OpenTelemetryStabilitySignalType.HTTP
+            ),
+        )
     return attributes
 
 
@@ -281,11 +301,25 @@ def _get_api_gateway_v2_proxy_attributes(
             attributes[HTTP_USER_AGENT] = http["userAgent"]
         if "path" in http:
             attributes[HTTP_ROUTE] = http["path"]
+
+            query_string = None
             if raw_query_string := lambda_event.get("rawQueryString"):
                 query_string = redact_query_string(str(raw_query_string))
-                attributes[HTTP_TARGET] = f"{http['path']}?{query_string}"
-            else:
-                attributes[HTTP_TARGET] = http["path"]
+
+            target = (
+                f"{http['path']}?{query_string}"
+                if query_string
+                else http["path"]
+            )
+            _set_http_target(
+                attributes,
+                target=target,
+                path=http["path"],
+                query=query_string,
+                sem_conv_opt_in_mode=_OpenTelemetrySemanticConventionStability._get_opentelemetry_stability_opt_in_mode(
+                    _OpenTelemetryStabilitySignalType.HTTP
+                ),
+            )
     return attributes
 
 
