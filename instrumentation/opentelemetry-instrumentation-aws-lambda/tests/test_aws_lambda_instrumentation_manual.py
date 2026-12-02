@@ -15,6 +15,12 @@ from unittest import mock
 from opentelemetry import propagate
 from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.environment_variables import OTEL_PROPAGATORS
+from opentelemetry.instrumentation._semconv import (
+    OTEL_SEMCONV_STABILITY_OPT_IN,
+    URL_PATH,
+    URL_QUERY,
+    _OpenTelemetrySemanticConventionStability,
+)
 from opentelemetry.instrumentation.aws_lambda import (
     _HANDLER,
     _X_AMZN_TRACE_ID,
@@ -270,6 +276,73 @@ class TestAwsLambdaInstrumentor(TestAwsLambdaInstrumentorBase):
                 spans = self.memory_exporter.get_finished_spans()
                 self.assertEqual(len(spans), 1)
                 self.assertEqual(spans[0].attributes[HTTP_TARGET], expected_target)
+
+    @mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http"})
+    def test_http_stable_semconv_opt_in(self) -> None:
+        cases = (
+            (
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT,
+                    "queryStringParameters": {"X-Amz-Credential": "test&value", "foo": "a b"},
+                },
+                "/{proxy+}",
+                "X-Amz-Credential=REDACTED&foo=a+b",
+            ),
+            (
+                {
+                    **MOCK_LAMBDA_API_GATEWAY_HTTP_API_EVENT,
+                    "rawQueryString": "%58-Amz-Signature=test%26value&X-Amz-Signature=second&foo=b%61r",
+                },
+                "/path/to/resource",
+                "%58-Amz-Signature=REDACTED&X-Amz-Signature=REDACTED&foo=b%61r",
+            ),
+        )
+        _OpenTelemetrySemanticConventionStability._initialized = False
+        try:
+            with mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http"}):
+                _OpenTelemetrySemanticConventionStability._initialize()
+                for event, expected_path, expected_query in cases:
+                    with self.subTest(expected_path=expected_path):
+                        self.memory_exporter.clear()
+                        sampler = CapturingSampler()
+                        self._instrument_with_sampler(sampler)
+
+                        mock_execute_lambda(event)
+
+                        self.assertNotIn(HTTP_TARGET, sampler.attributes)
+                        self.assertEqual(sampler.attributes[URL_PATH], expected_path)
+                        self.assertEqual(sampler.attributes[URL_QUERY], expected_query)
+
+                        spans = self.memory_exporter.get_finished_spans()
+                        self.assertEqual(len(spans), 1)
+                        self.assertNotIn(HTTP_TARGET, spans[0].attributes)
+                        self.assertEqual(spans[0].attributes[URL_PATH], expected_path)
+                        self.assertEqual(spans[0].attributes[URL_QUERY], expected_query)
+        finally:
+            _OpenTelemetrySemanticConventionStability._initialized = False
+
+    def test_http_dup_semconv_opt_in(self) -> None:
+        event = {
+            **MOCK_LAMBDA_API_GATEWAY_PROXY_EVENT,
+            "queryStringParameters": {"foo": "bar"},
+        }
+        _OpenTelemetrySemanticConventionStability._initialized = False
+        try:
+            with mock.patch.dict("os.environ", {OTEL_SEMCONV_STABILITY_OPT_IN: "http/dup"}):
+                _OpenTelemetrySemanticConventionStability._initialize()
+                self.memory_exporter.clear()
+                sampler = CapturingSampler()
+                self._instrument_with_sampler(sampler)
+
+                mock_execute_lambda(event)
+
+                spans = self.memory_exporter.get_finished_spans()
+                self.assertEqual(len(spans), 1)
+                self.assertEqual(spans[0].attributes[HTTP_TARGET], "/{proxy+}?foo=bar")
+                self.assertEqual(spans[0].attributes[URL_PATH], "/{proxy+}")
+                self.assertEqual(spans[0].attributes[URL_QUERY], "foo=bar")
+        finally:
+            _OpenTelemetrySemanticConventionStability._initialized = False
 
     def test_response_status_not_passed_to_sampler(self) -> None:
         sampler = CapturingSampler()
