@@ -60,12 +60,6 @@ for example:
 
 from __future__ import annotations
 
-from opentelemetry.instrumentation._semconv import (
-    _OpenTelemetrySemanticConventionStability,
-    _OpenTelemetryStabilitySignalType,
-    _set_http_target,
-)
-
 import logging
 import os
 import time
@@ -75,11 +69,15 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
-from opentelemetry.util import http
 from wrapt import wrap_function_wrapper
 
 from opentelemetry import context as context_api
 from opentelemetry.context.context import Context
+from opentelemetry.instrumentation._semconv import (
+    _OpenTelemetrySemanticConventionStability,
+    _OpenTelemetryStabilitySignalType,
+    _set_http_target,
+)
 from opentelemetry.instrumentation.aws_lambda._sqs import (
     _is_sqs_event,
     _run_sqs_handler,
@@ -118,6 +116,7 @@ from opentelemetry.trace import (
     get_tracer_provider,
 )
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util import http
 from opentelemetry.util.http import redact_query_string
 
 logger = logging.getLogger(__name__)
@@ -264,11 +263,7 @@ def _get_api_gateway_v1_proxy_attributes(
         if query_parameters := lambda_event.get("queryStringParameters"):
             query_string = redact_query_string(urlencode(query_parameters))
 
-        target = (
-            f"{lambda_event['resource']}?{query_string}"
-            if query_string
-            else lambda_event["resource"]
-        )
+        target = f"{lambda_event['resource']}?{query_string}" if query_string else lambda_event["resource"]
         _set_http_target(
             attributes,
             target=target,
@@ -306,11 +301,7 @@ def _get_api_gateway_v2_proxy_attributes(
             if raw_query_string := lambda_event.get("rawQueryString"):
                 query_string = redact_query_string(str(raw_query_string))
 
-            target = (
-                f"{http['path']}?{query_string}"
-                if query_string
-                else http["path"]
-            )
+            target = f"{http['path']}?{query_string}" if query_string else http["path"]
             _set_http_target(
                 attributes,
                 target=target,
